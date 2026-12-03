@@ -21,14 +21,14 @@ Model weights are not bundled. Download the pinned model snapshot:
 
 ```bash
 .venv/bin/hf download mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16 \
-  --revision a6eb4f68e4b056f1215157bb696209bc82a6db48
+  --revision a6eb4f68e4b056f1215157bb696209bc82a6db48 \
+  --local-dir "$HOME/.local/share/model/mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16/a6eb4f68e4b056f1215157bb696209bc82a6db48"
 ```
 
 Provide a permitted clean short reference WAV and its exact UTF-8 transcript,
 then use `scripts/link-tts.py --model <absolute snapshot path>
 --reference-audio <absolute wav path> --reference-text <absolute txt path>`.
-The script only creates symlinks at `~/.local/share/dsh-whale-girl/tts-model`,
-`reference.wav` and `reference.txt`. Keep those source files available.
+The script saves the model directory directly in the desktop settings and links the reference WAV and transcript under `~/.local/share/dsh-whale-girl/`. Keep both reference files available.
 
 The Base model supplies synthesis; the reference audio conditions speaker
 identity and prosody. `mood` currently chooses artwork, not TTS emotional control.
@@ -111,12 +111,11 @@ auto-start, check the program launching DSH). The sampler compares 64×36 gray
 fingerprints against the last accepted frame; it batches changes into one image.
 The first frame only establishes a baseline. Both mean grayscale difference and
 the changed-area threshold must pass before a frame is kept; compare against the
-last accepted frame so small accumulated changes can eventually count. Only a full
-batch is sent automatically: there is no timeout or forced comment on an idle
-screen. Manual look and partial diagnostic batches send actual images directly,
-never an almost-empty grid. The default batch is four qualifying frames in a
-2×2 grid; explicit nine-frame batches still use a complete 3×3 layout. Model
-requests block sampling, and minimum-interval batches may be skipped.
+last accepted frame so small accumulated changes can eventually count. After a qualifying change, a subsequent stable sample can release a partial
+batch. A full batch can also be sent during continuous change. During cooldown
+the picker keeps the most recent qualifying frames up to the batch size.
+Four or nine frames form a full grid. Other batches send the actual images.
+An unchanged desktop with no pending change produces no requests.
 This is sampled screen understanding, not a video recording.
 
 Pause stops automatic capture and speech and discards stale replies. Text and image admissions are serialized into the same DSH session; pending work

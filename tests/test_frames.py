@@ -32,20 +32,22 @@ class FrameTests(unittest.TestCase):
             self.assertIsNone(picker.offer(changed))
         self.assertEqual(picker.kept, [])
 
-    def test_accepted_change_does_not_repeat_and_incomplete_batch_never_times_out(self):
+    def test_settled_change_waits_for_cooldown_then_sends_once(self):
         picker = FramePicker(batch_size=2)
         white = Image.new('RGB', (640, 360), 'white')
         black = Image.new('RGB', (640, 360), 'black')
         picker.offer(white)
+        self.assertIsNone(picker.offer(black, can_send=False))
+        self.assertIsNone(picker.offer(black, can_send=False))
+        self.assertEqual([frame.image for frame in picker.offer(black)], [black])
         self.assertIsNone(picker.offer(black))
-        with patch('frames.time.monotonic', return_value=999999999):
-            self.assertIsNone(picker.offer(black))
-        self.assertEqual(len(picker.kept), 1)
-        batch = picker.offer(white)
-        self.assertEqual(len(batch), 2)
-        self.assertIsNone(picker.offer(white))
+        for frame in (white, black, white):
+            self.assertIsNone(picker.offer(frame, can_send=False))
+        self.assertEqual([frame.image for frame in picker.offer(white)], [black, white])
+        self.assertIsNone(picker.offer(black))
+        self.assertEqual(len(picker.offer(white)), 2)
         picker.reset()
-        self.assertIsNone(picker.offer(black))  # resume establishes a fresh baseline
+        self.assertIsNone(picker.offer(black))
 
     def test_manual_single_frame_and_partial_batches_have_no_blank_grid(self):
         brain = Brain({}, None, None)

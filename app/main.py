@@ -146,7 +146,7 @@ class Brain(threading.Thread):
                 self._game_signature = signature
         elif not state or state.get('error'):
             self._game_signature = None
-        return self.picker.offer(image)
+        return self.picker.offer(image, can_send=self._can_send())
 
     def _guide_available(self):
         import requests

@@ -3,15 +3,12 @@ from pathlib import Path
 import sys
 import threading
 import time
-import subprocess
-import tempfile
-from PIL import Image
 import numpy as np
 import Quartz
 from AppKit import NSBackingStoreBuffered, NSColor, NSMakeRect, NSWindow
 from Foundation import NSDate, NSRunLoop
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
-from capture import grab
+from capture import grab, _pil_from_cgimage
 from overlay import activate_app
 
 activate_app()
@@ -28,10 +25,11 @@ result = []
 def capture():
     try:
         time.sleep(.3)
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'visible.png'
-            subprocess.run(['screencapture', '-x', '-t', 'png', str(path)], check=True)
-            visible = Image.open(path).convert('RGB')
+        # Use the same global display bounds for the inclusive control and the sample.
+        control = Quartz.CGWindowListCreateImage(
+            Quartz.CGRectInfinite, Quartz.kCGWindowListOptionOnScreenOnly,
+            Quartz.kCGNullWindowID, Quartz.kCGWindowImageDefault)
+        visible = _pil_from_cgimage(control)
         sampled = grab()
         assert visible.size == sampled.size, (visible.size, sampled.size)
         _, displays, _ = Quartz.CGGetActiveDisplayList(32, None, None)

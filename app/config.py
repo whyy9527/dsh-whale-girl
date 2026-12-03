@@ -35,7 +35,7 @@ DEFAULTS = {
         "local": {
             "python": str(ROOT / ".venv" / "bin" / "python"),
             "worker": str(ROOT / "scripts" / "qwen_tts_worker.py"),
-            "model": str(DATA_DIR / "tts-model"),
+            "model": str(HOME / ".local/share/model/mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16/a6eb4f68e4b056f1215157bb696209bc82a6db48"),
             "referenceAudio": str(DATA_DIR / "reference.wav"),
             "referenceTextPath": str(DATA_DIR / "reference.txt"),
             "temperature": 0.7,

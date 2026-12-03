@@ -125,7 +125,7 @@ class FramePicker:
         self.kept.clear()
         self.baseline = None
 
-    def offer(self, image: Image.Image) -> list[KeptFrame] | None:
+    def offer(self, image: Image.Image, *, can_send: bool = True) -> list[KeptFrame] | None:
         """喂一帧。攒够了一批就返回它，否则返回 None。"""
         fp = fingerprint(image)
         if self.baseline is None:
@@ -134,10 +134,16 @@ class FramePicker:
         changed = difference(fp, self.baseline)
         changed_ratio = float(np.mean(np.abs(fp - self.baseline) >= 24))
         if changed < self.threshold or changed_ratio < self.min_changed_ratio:
+            if can_send and self.kept:
+                # Present the current settled screen, including its current game strip.
+                self.kept[-1] = KeptFrame(image=image, taken_at=time.monotonic(), stamp=now_stamp())
+                return self._take()
             return None
         self.kept.append(KeptFrame(image=image, taken_at=time.monotonic(), stamp=now_stamp()))
         self.baseline = fp
-        if len(self.kept) >= self.batch_size:
+        if len(self.kept) > self.batch_size:
+            self.kept.pop(0)
+        if can_send and len(self.kept) >= self.batch_size:
             return self._take()
         return None
 
