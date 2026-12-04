@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import sys
 import time
@@ -92,6 +93,8 @@ def main() -> int:
             sample_rate = 24000
             for result in model.generate(
                 text=text,
+                stream=bool(request.get("stream")),
+                streaming_interval=0.48,
                 ref_audio=str(Path(args.ref_audio).expanduser()),
                 ref_text=args.ref_text,
                 lang_code=args.language,
@@ -101,6 +104,10 @@ def main() -> int:
             ):
                 chunks.append(np.array(result.audio).reshape(-1))
                 sample_rate = int(result.sample_rate)
+                if request.get("stream") and chunks[-1].size:
+                    samples = chunks[-1] * request.get("volume", 1.0)
+                    pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2")
+                    proto({"id": request_id, "pcm": base64.b64encode(pcm).decode("ascii"), "rate": sample_rate})
             if not chunks:
                 raise RuntimeError("模型没有产出音频")
             audio = np.concatenate(chunks)

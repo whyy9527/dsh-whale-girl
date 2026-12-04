@@ -90,6 +90,18 @@ class DesktopTests(unittest.TestCase):
             brain.join()
             capture.assert_not_called()
 
+    def test_settled_desktop_change_is_submitted_once_after_cooldown(self):
+        images = [Image.new('RGB', (64, 36), color) for color in ('black', 'white', 'white', 'white', 'white')]
+        brain = Brain({}, Overlay(), Voice())
+        brain.last_sent_at = time.monotonic()
+        with patch('main.grab', side_effect=images), patch('main.game.decode', return_value=None), patch('main.game.view', return_value=None):
+            for _ in range(3):
+                self.assertIsNone(brain._next_batch())
+            brain.last_sent_at -= 21
+            batch = brain._next_batch()
+            self.assertEqual([frame.image for frame in batch], [images[3]])
+            self.assertIsNone(brain._next_batch())
+
     def test_first_task_and_quest_events_trigger_one_frame_but_movement_and_target_do_not(self):
         brain = Brain({}, Overlay(), Voice())
         image = Image.new('RGB', (400, 200), 'white')
@@ -144,7 +156,7 @@ class DesktopTests(unittest.TestCase):
             speaker = Speaker({'tts': {'engine': 'local'}}, '', Path(directory))
             entered, release = threading.Event(), threading.Event()
             synthesized, played = [], []
-            def synth(text):
+            def synth(text, _on_audio=None):
                 synthesized.append(text)
                 if text == 'first':
                     entered.set()

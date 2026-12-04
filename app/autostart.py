@@ -21,7 +21,7 @@ def configure(enable):
     dsh = shutil.which('dsh')
     if dsh is None:
         raise RuntimeError('找不到 dsh；请先安装 DeepSeek Harness')
-    root = Path(__file__).resolve().parent.parent
+    from config import ROOT as root
     log = Path(os.environ.get('DSH_HOME', Path.home() / '.dsh')) / 'whale-girl'
     log.mkdir(parents=True, exist_ok=True)
     logfile = log / 'dsh-startup.log'

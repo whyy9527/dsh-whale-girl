@@ -13,7 +13,7 @@ Both return 202 admission receipts. `GET /chat` polls the exact request, not the
 latest arbitrary reply. The desktop serializes admissions through `Conversation`
 and persists one `chat.sessionId` and one `chat.pending` receipt (including kind and
 the manual-look display flag).
-Reuse that exact session across restarts. Never silently select the latest session.
+Each desktop launch clears the active session ID. Its first new submission creates a session; subsequent text and images share it. Older sessions remain in DSH.
 
 The DSH append-only session log owns user text, images, observations, replies and
 tool results. The native compaction backend summarizes this same shared history
@@ -21,10 +21,8 @@ under token pressure; no independent screen summary or log is fed to the model.
 Older images may be offloaded during native compaction; relevant facts are retained
 in the resulting summary rather than promising unlimited original-pixel memory.
 `GET /history` cold-reads the same session for a small readable UI projection.
-The panel restores that projection on launch before admitting new work; pending
-receipts resume by polling without reposting text or images. The pending turn is
-excluded from the initial UI history projection to avoid displaying its completed
-reply twice when polling resumes.
+On restart the desktop polls any pending receipt directly, without loading old
+history or resubmitting work. New requests use the new launch’s conversation.
 
 ## Turn provenance, format and tools
 
@@ -81,8 +79,9 @@ The shared session uses DSH's selected model for both text and images. Do not ad
 separate screen provider/model/temperature/timeout settings; a selected model must
 support images. Screens wait for native task completion without a wall-clock cutoff.
 The UI can keep a draft editable during an observation while serializing send.
-Automatic frame filtering still requires substantial changes and never forces a
-comment after an idle interval. A valid empty `say` stays silent in the UI and TTS.
+Substantial ordinary desktop changes submit the latest selected frame after the sampling cooldown.
+Manual look and eligible automatic game guidance use the shared DSH session. A
+valid empty `say` triggers the received pose and records completion in the conversation panel. Receipts are UI events and do not enter the DSH session or TTS.
 
 Observation JSON may include `choices`: exactly two distinct nonempty strings,
 at most 12 characters each. Invalid choices do not discard valid speech; silence

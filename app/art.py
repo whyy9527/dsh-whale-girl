@@ -11,6 +11,8 @@ from theme import SURFACE_RGBA, SURFACE_TOP, SURFACE_BOTTOM, BORDER_RGBA
 BASE = 512
 MOODS = ("idle", "smug", "shock", "happy", "bored", "angry")
 
+ACTIVITY_POSES = ('sending', 'thinking', 'received', 'worried', 'shy', 'wink')
+
 def surface(size):
     image = Image.new("RGBA", size)
     draw = ImageDraw.Draw(image)
@@ -131,7 +133,9 @@ def render_all(cache_dir: Path, expressions: Path | None = None, mode='portrait'
     cache_dir.mkdir(parents=True, exist_ok=True)
     folder = Path(expressions).expanduser() if expressions else None
     paths = {}
-    for mood in MOODS:
+    extra = [pose for pose in ACTIVITY_POSES if folder and mode == 'fullbody' and
+             any((folder / mode / (pose + suffix)).is_file() for suffix in ('.png', '.webp'))]
+    for mood in (*MOODS, *extra):
         source = expression_source(folder, mood, mode)
         stat = source.stat()
         identity = f'glass-v2:{mode}:{source.resolve()}:{stat.st_mtime_ns}:{stat.st_size}'

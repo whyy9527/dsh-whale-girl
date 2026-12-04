@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import math
 
+from Quartz import CABasicAnimation, CAKeyframeAnimation, CAMediaTimingFunction
+from AppKit import NSWorkspace
 import objc
 from objc import python_method
 from AppKit import (
@@ -235,7 +237,11 @@ class DragView(NSView):
         if moved:
             origin = self.window().frame().origin
             self._overlay._notify_moved(int(origin.x), int(origin.y))
+            if not self._overlay._request_pose:
+                self._overlay._set_activity_mood("shy" if "shy" in self._overlay._art else "smug", 1.2)
         else:
+            if not self._overlay._request_pose:
+                self._overlay._set_activity_mood("wink" if "wink" in self._overlay._art else "happy", 1.4)
             self._overlay._popup_menu()
         self._overlay._finish_drag()
 
@@ -261,6 +267,9 @@ class Overlay(NSObject):
         self._bubble_hide_after = 12.0
         self._on_menu = None
         self._mood = 'idle'
+        self._request_pose = None
+        self._activity_mood = None
+        self._activity_timer = None
         self._pending_comment = None
         self._hide_pending = False
 
@@ -319,6 +328,18 @@ class Overlay(NSObject):
     def _configure(self, *, size, x, y, bubble_hide, always_on_top, mode="portrait", fullbody_size=360):
         self._avatar_size = round(fullbody_size * .75) if mode == "fullbody" else int(size)
         self._avatar_height = int(fullbody_size) if mode == "fullbody" else int(size)
+        self._fullbody = mode == 'fullbody'
+        layer = self._avatar.layer()
+        layer.removeAnimationForKey_('breathing')
+        if mode == 'fullbody' and not NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion():
+            breath = CABasicAnimation.animationWithKeyPath_('transform.scale.y')
+            breath.setFromValue_(1.0)
+            breath.setToValue_(0.985)
+            breath.setDuration_(1.65)
+            breath.setAutoreverses_(True)
+            breath.setRepeatCount_(float('inf'))
+            breath.setTimingFunction_(CAMediaTimingFunction.functionWithName_('easeInEaseOut'))
+            layer.addAnimation_forKey_(breath, 'breathing')
         self._bubble_hide_after = float(bubble_hide)
         self._avatar.setFrame_(NSMakeRect(0, 0, self._avatar_size, self._avatar_height))
         self._window.setLevel_(NSStatusWindowLevel if always_on_top else 0)
@@ -365,6 +386,7 @@ class Overlay(NSObject):
         if not self._visible:
             return
         self._visible = False
+        self._set_mood("idle")
         self._bubble.setHidden_(True)
         self._resize_to_avatar()
 
@@ -383,6 +405,7 @@ class Overlay(NSObject):
             self._show_comment(*pending)
         elif hide:
             self._hide_comment()
+        self._apply_mood()
 
     @python_method
     def _set_callback(self, handler):
@@ -447,7 +470,43 @@ class Overlay(NSObject):
     @python_method
     def _set_mood(self, mood):
         self._mood = mood if mood in self._art else 'idle'
-        image = self._images.get(self._mood)
+        self._apply_mood()
+
+    @python_method
+    def _set_activity_mood(self, mood, duration=0, request_pose=None):
+        display_pose = request_pose if request_pose in self._art else mood
+        changed = self._activity_mood != display_pose or self._request_pose != request_pose
+        if request_pose and not changed and not duration and self._activity_timer is None:
+            return
+        self._request_pose = request_pose
+        if changed and mood and self._fullbody and self._drag._drag_start is None and not NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion():
+            motions = {
+                'smug': ('transform.rotation.z', [0, -.034, .012, 0]),
+                'happy': ('transform.translation.y', [0, 9, 0, 4, 0]),
+                'shock': ('transform.translation.x', [0, -4, 4, -2, 0]),
+                'bored': ('transform.rotation.z', [0, .023, 0]),
+            }
+            if mood in motions:
+                axis, values = motions[mood]
+                motion = CAKeyframeAnimation.animationWithKeyPath_(axis)
+                motion.setValues_(values)
+                motion.setDuration_(.65)
+                self._avatar.layer().addAnimation_forKey_(motion, 'reaction')
+        if self._activity_timer is not None:
+            self._activity_timer.invalidate()
+            self._activity_timer = None
+        self._activity_mood = display_pose
+        self._apply_mood()
+        if duration:
+            self._activity_timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
+                duration, False, lambda _: self._set_activity_mood(None)
+            )
+
+    @python_method
+    def _apply_mood(self):
+        if self._drag._drag_start is not None:
+            return
+        image = self._images.get(self._activity_mood or self._mood)
         if image is not None:
             self._avatar.setImage_(image)
 
@@ -499,6 +558,7 @@ class Overlay(NSObject):
 
     @python_method
     def _close_controls(self):
+        self._set_activity_mood(None)
         self._controls._window.close()
         NSStatusBar.systemStatusBar().removeStatusItem_(self._status_item)
 

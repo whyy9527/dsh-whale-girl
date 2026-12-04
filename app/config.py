@@ -16,7 +16,7 @@ CONFIG_PATH = DSH_HOME / "whale-girl" / "config.json"
 CACHE_DIR = DSH_HOME / "whale-girl" / "cache"
 LOG_PATH = DSH_HOME / "whale-girl" / "log.jsonl"
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(os.environ.get("WHALE_PROJECT_ROOT", Path(__file__).resolve().parent.parent))
 DATA_DIR = HOME / ".local" / "share" / "dsh-whale-girl"
 
 DEFAULTS = {
@@ -24,7 +24,7 @@ DEFAULTS = {
     # 采样与挑帧
     "sampleIntervalSec": 2.0,
     "diffThreshold": 0.06,
-    "minChangedRatio": 0.18,
+    "minChangedRatio": 0.10,
     "batchSize": 4,
     "minSendIntervalSec": 20,
     "sendMode": "grid",  # grid = 拼成一张四宫格；frames = 原图分开发

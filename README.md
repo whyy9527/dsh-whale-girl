@@ -14,6 +14,8 @@ dsh plugin --profile web add "$PWD"
 dsh web
 ```
 
+本机安装好「鲸鱼娘.app」后，也可以在 Finder 双击打开。
+
 点击头像或菜单栏的「鲸」可输入文字、切换形象、控制陪看和声音。
 在面板中开启「登录时启动」，以后登录 macOS 时自动启动 DSH 与桌宠。
 

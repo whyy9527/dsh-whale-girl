@@ -27,6 +27,7 @@
     "app/*.py",
     "scripts/*.sh",
     "scripts/*.py",
+    "packaging",
     "assets",
     "addons",
     "cordis.patch.yml",

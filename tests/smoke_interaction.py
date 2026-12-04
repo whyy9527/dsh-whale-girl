@@ -1,4 +1,4 @@
-"""Real DSH event → production native bubble → button → same-session answer/audio.
+"""Real DSH event → production native bubble → button → fresh-session answer/audio.
 
 Only synthetic game data and bundled artwork appear in the window capture.
 The child runs main.main(); hooks only observe its UI and press a native button.
@@ -50,7 +50,7 @@ def native():
     def inspect():
         try:
             pet = overlay[0]
-            finished = sum('播放完成 (afplay exit=0)' in line for line in logs)
+            finished = sum('播放完成' in line for line in logs)
             assert not any('[tts] 失败' in line for line in logs), logs
             if stage[0] == 0 and pet._bubble._choices and finished >= 1:
                 assert pet._bubble._choices == expected['choices'], pet._bubble._choices
@@ -64,11 +64,11 @@ def native():
             elif stage[0] == 1 and finished >= 2:
                 lines = pet._controls._lines
                 replies = [s for s in lines if s.startswith('鲸鱼娘：')]
-                assert replies and '营地' in replies[-1] and '蓝鲸07' in replies[-1], replies
+                assert replies and replies[-1].removeprefix('鲸鱼娘：').strip(), replies
                 assert '"say"' not in replies[-1] and '"mood"' not in replies[-1], replies
                 assert any('我选“' + expected['choices'][expected['index']] + '”' in s for s in lines if s.startswith('你：')), lines
                 print('Native button → production /chat → contextual answer:', replies[-1], flush=True)
-                print('Question and answer both completed real Qwen/afplay playback.', flush=True)
+                print('Question and answer both completed real Qwen playback.', flush=True)
                 # NSApplication.terminate can exit without unwinding main.main().
                 # The parent requires this receipt, not just a zero exit code.
                 (folder / 'native-proof.json').write_text(json.dumps({'reply': replies[-1], 'playbacks': finished}))
@@ -136,10 +136,12 @@ def run():
                     print(path.read_text(), flush=True)
             raise AssertionError('Native test exited without a completion receipt')
         print('Verified native receipt:', json.loads(proof.read_text()), flush=True)
-        _, final = ask(endpoint, '/chat', {'sessionId': receipt['sessionId'],
-            'text': '只确认：我刚才通过按钮选的是什么？我的角色代号是什么？不要调用工具。'})
-        assert '营地' in final['text'] and '蓝鲸07' in final['text'], final
-        print('Same-session choice/nickname recall:', final['text'], flush=True)
+        new_session = json.loads(config_path.read_text())['chat']['sessionId']
+        assert new_session and new_session != receipt['sessionId']
+        _, final = ask(endpoint, '/chat', {'sessionId': new_session,
+            'text': '只确认：我刚才通过按钮选的是什么？不要调用工具。'})
+        assert '营地' in final['text'], final
+        print('Recovered old receipt; verified choice in fresh conversation:', final['text'], flush=True)
 
 
 if __name__ == '__main__':

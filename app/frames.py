@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from config import DEFAULTS
+
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
@@ -116,7 +118,7 @@ class FramePicker:
     """状态机：喂它一张图，它决定留不留；凑够了就吐出一批。"""
 
     threshold: float = 0.06
-    min_changed_ratio: float = 0.18
+    min_changed_ratio: float = DEFAULTS["minChangedRatio"]
     batch_size: int = 4
     kept: list[KeptFrame] = field(default_factory=list)
     baseline: np.ndarray | None = None

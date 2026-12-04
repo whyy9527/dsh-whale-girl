@@ -4,8 +4,8 @@
 跑起来之后它做四件事，循环往复：
   1. 每隔几秒截一张屏；
   2. 画面变化够大才留下，默认凑够四张拼成一张四宫格；
-  3. 把拼图发给 DSH 插件（插件再让 DeepSeek 说一句）；
-  4. 气泡显示那一句，同时用 Qwen TTS 念出来。
+  3. 把筛出的桌面变化、手动看屏和游戏线索交给 DSH；
+  4. 收到正文时显示气泡并朗读。
 
 用法：
     python app/main.py                 # 正常跑
@@ -62,7 +62,7 @@ class Brain(threading.Thread):
         self.attempt_done = threading.Event()
         self.picker = FramePicker(
             threshold=float(cfg.get("diffThreshold", 0.06)),
-            min_changed_ratio=float(cfg.get("minChangedRatio", 0.18)),
+            min_changed_ratio=float(cfg.get("minChangedRatio", config_module.DEFAULTS["minChangedRatio"])),
             batch_size=int(cfg.get("batchSize", 4)),
         )
         self.stop_event = threading.Event()
@@ -121,6 +121,7 @@ class Brain(threading.Thread):
             self.stop_event.wait(interval)
 
     def _next_batch(self):
+        generation = self.pause_generation
         image = grab() if not self.demo else self._demo_frame()
         state = game.decode(image)
         visible = bool(game.view()) if not self.demo else False
@@ -146,7 +147,17 @@ class Brain(threading.Thread):
                 self._game_signature = signature
         elif not state or state.get('error'):
             self._game_signature = None
-        return self.picker.offer(image, can_send=self._can_send())
+        batch = self.picker.offer(image, can_send=self._can_send())
+        if batch:
+            if not visible and state is None:
+                return batch[-1:]
+            AppHelper.callAfter(self._react_locally, generation)
+        return None
+
+    def _react_locally(self, generation):
+        if not self.stop_event.is_set() and not self.request_active and not self.paused and generation == self.pause_generation:
+            if not self.overlay._request_pose:
+                self.overlay._set_activity_mood('bored', 1.2)
 
     def _guide_available(self):
         import requests
@@ -344,7 +355,7 @@ def run_check(cfg: dict) -> int:
     return 0 if healthy else 1
 
 
-def main() -> int:
+def main(on_claim=None) -> int:
     parser = argparse.ArgumentParser(description="鲸鱼娘看屏")
     parser.add_argument("--once", action="store_true", help="立刻看一眼然后退出")
     parser.add_argument("--preview", metavar="TEXT", help="只显示一句话，用来调样式")
@@ -369,6 +380,8 @@ def main() -> int:
         instance.close()
         return 0
     instance.claim()
+    if on_claim:
+        on_claim(cfg)
 
     app = activate_app()
     overlay = build_overlay(cfg)
@@ -425,6 +438,11 @@ def main() -> int:
         overlay._controls._set_busy(busy, status, allow_draft=active_kind == 'look')
         overlay._set_choices_enabled(not busy)
 
+    def show_request_pose():
+        return active_kind != 'look' or (
+            screen_generation == brain.pause_generation and (not brain.paused or active_manual)
+        )
+
     def chat_event(kind, data):
         nonlocal active_kind, active_manual
         if cleaned:
@@ -436,7 +454,10 @@ def main() -> int:
             cfg['chat']['pending'] = {key: data[key] for key in ('sessionId', 'requestId', 'kind')}
             if active_kind == 'look':
                 cfg['chat']['pending']['manual'] = active_manual
+            overlay._set_activity_mood('smug', request_pose='thinking')
+            overlay._controls._append('状态', 'DSH 已接收看屏请求' if active_kind == 'look' else 'DSH 已接收消息')
             config_module.save(cfg)
+            brain.log(f"[dsh] {data['requestId']}: accepted")
         elif kind in ('history', 'history_error'):
             if kind == 'history':
                 overlay._controls._restore_history(data['entries'])
@@ -450,16 +471,33 @@ def main() -> int:
             labels = {'queued': '消息已排队', 'running': '正在观察屏幕…' if active_kind == 'look' else 'DSH 正在处理…',
                 'approval': '需要确认，请打开 DSH 工作台。', 'complete': '就绪', 'failed': '任务未完成'}
             show_busy(labels[status], status not in ('complete', 'failed'))
+            if status == 'complete':
+                receipt = '已收到回复'
+                if data.get('suppressed') or not show_request_pose():
+                    receipt = '观察已结束 · 画面已过期'
+                elif not data.get('text'):
+                    receipt = '已收到 · 本次无正文'
+                overlay._set_activity_mood('happy', 5, request_pose='received')
+                if receipt != '已收到回复':
+                    overlay._controls._append('状态', receipt)
+            elif status == 'failed':
+                overlay._set_activity_mood('shock', 6, request_pose='worried')
+            elif status == 'approval':
+                overlay._set_activity_mood('shock', request_pose='worried')
+            else:
+                overlay._set_activity_mood('smug', request_pose='thinking')
             if status in ('complete', 'failed'):
                 brain.request_active = False
                 text = data.get('text', '')
                 if status == 'failed':
+                    request_id = (cfg['chat'].get('pending') or {}).get('requestId', '')
+                    brain.log(f"[dsh] {request_id}: failed")
                     overlay._controls._append('连接', data.get('error') or '任务未完成')
                 elif active_kind == 'look':
                     request_id = (cfg['chat'].get('pending') or {}).get('requestId', '')
                     brain.log(f"[look] {request_id}: " +
                               (data['suppressed'] if data.get('suppressed') else 'reply' if text else 'model-silent'))
-                    if text and screen_generation == brain.pause_generation and (not brain.paused or active_manual):
+                    if text and show_request_pose():
                         overlay._controls._append('看屏', text)
                         brain._deliver_comment(text, data.get('mood', 'idle'), screen_generation, active_manual, data.get('choices'))
                 else:
@@ -474,9 +512,12 @@ def main() -> int:
                     brain.attempt_done.set()
         elif kind == 'connection':
             show_busy(data['error'])
+            overlay._set_activity_mood('shock', request_pose='worried')
         elif kind == 'error':
+            brain.log("[dsh] request or status read failed")
             overlay._controls._append('连接', data['error'])
             show_busy('连接失败；可在 DSH 工作台确认任务。', False)
+            overlay._set_activity_mood('shock', 6, request_pose='worried')
             brain.request_active = False
             if brain.once:
                 brain.attempt_done.set()
@@ -484,7 +525,7 @@ def main() -> int:
     conversation = Conversation(cfg['endpoint'], lambda kind, data: AppHelper.callAfter(chat_event, kind, data), game_context=game.current)
 
     def accept_screen(payload, generation):
-        nonlocal screen_generation, active_kind
+        nonlocal screen_generation, active_kind, active_manual
         if cleaned or generation != brain.pause_generation or conversation.busy:
             if brain.once:
                 brain.attempt_done.set()
@@ -494,7 +535,9 @@ def main() -> int:
             if payload.get('game') and not payload['game'].get('inCombat') and not payload['game'].get('error'):
                 brain._previous_game = payload['game']
             active_kind = 'look'
+            active_manual = bool(payload.get('manual'))
             brain.request_active = True
+            overlay._set_activity_mood('smug', request_pose='sending')
             show_busy('正在交给 DSH 观察…')
     brain.submit_screen = accept_screen
 
@@ -524,10 +567,13 @@ def main() -> int:
                 speaker.stop()
                 overlay._clear_choices()
                 overlay._controls._append('你', value)
+                overlay._set_activity_mood('smug', request_pose='sending')
                 show_busy('正在交给 DSH…')
         elif action == 'watch':
             if bool(value) == brain.paused:
                 brain.toggle_pause()
+                if not overlay._request_pose:
+                    overlay._set_activity_mood(None)
             cfg['watchEnabled'] = not brain.paused
             config_module.save(cfg)
         elif action == 'voice':
@@ -567,12 +613,18 @@ def main() -> int:
         update_controls()
 
     update_controls()
+    # Start a fresh conversation. A receipt already contains everything needed
+    # to finish polling an earlier task without importing its conversation.
+    pending = cfg['chat']['pending']
     if cfg['chat']['sessionId']:
+        cfg['chat']['sessionId'] = ''
+        config_module.save(cfg)
+    if pending:
         brain.request_active = True
-        active_kind = (cfg['chat']['pending'] or {}).get('kind', 'text')
-        active_manual = (cfg['chat']['pending'] or {}).get('manual', False)
-        show_busy('读取对话历史…')
-        conversation.restore(cfg['chat']['sessionId'], cfg['chat']['pending'])
+        active_kind = pending['kind']
+        active_manual = pending.get('manual', False)
+        show_busy('读取上次任务的结果…')
+        conversation.resume(pending)
 
     overlay._set_callback(on_menu)
     if args.once:
@@ -586,7 +638,10 @@ def main() -> int:
                     return
         threading.Thread(target=finish_once, daemon=True).start()
     else:
-        overlay._show_comment("我在这儿，有需要就叫我。", "happy")
+        greeting = "我在这儿，有需要就叫我。"
+        overlay._show_comment(greeting, "idle")
+        if not brain.paused:
+            speaker.speak_async(greeting)
 
     brain.start()
     AppHelper.runEventLoop()

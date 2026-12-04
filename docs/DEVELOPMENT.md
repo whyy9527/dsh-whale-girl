@@ -12,7 +12,12 @@ prepares the environment if it does not yet exist; `uv` must be installed.
 Install into the web profile with `dsh plugin --profile web add "$PWD"`. Restart
 `dsh web` after changing loaded Node plugin code. The plugin's successful HTTP
 listen starts one detached overlay; the overlay owns a `flock` instance lock.
-The normal UI exposes two startup choices: DSH startup and macOS login startup.
+After setup, run `.venv/bin/python scripts/build-app.py` to install the local
+Finder app under ~/Applications. Its native executable embeds the pinned local
+Python runtime and loads the bundled desktop code and public artwork. Keep the
+checkout, virtual environment and DSH installation on this Mac. Rebuild after
+desktop code changes. Finder starts the host if the bridge is offline. DSH
+startup opens the installed app, and login startup continues to start DSH.
 `scripts/run.sh` development flags remain available for diagnosis and tests only.
 
 ## Local TTS
@@ -32,6 +37,7 @@ The script saves the model directory directly in the desktop settings and links 
 
 The Base model supplies synthesis; the reference audio conditions speaker
 identity and prosody. `mood` currently chooses artwork, not TTS emotional control.
+Local playback buffers the first second of Qwen PCM audio, or starts at synthesis completion for shorter clips. Explicit WAV synthesis still waits for the full result. DSH text is handed to TTS when the turn completes.
 Cloud TTS is opt-in, has a different voice, and takes an explicit setting or
 `DASHSCOPE_API_KEY`. Defaults and actual settings fields belong to `app/config.py`.
 
@@ -45,7 +51,7 @@ $DSH_HOME/whale-girl/expressions/
     idle.png  smug.png  shock.png  happy.png  bored.png  angry.png
   fullbody/
     idle.png
-    # Optional whole-body poses with the same six state names
+    # Optional moods and activity poses: sending, thinking, received, worried, shy, wink
 ```
 
 When upgrading a pre-mode local pack, move its root-level mood images into
@@ -94,8 +100,7 @@ Its gradient is opaque inside rounded corners to keep underlying text out, and i
 window level stays above the character/bubble window even when a comment refreshes.
 The panel owns input, reply history, watch/voice switches, display mode,
 login startup, active asset folder and DSH workbench actions. The macOS status
-item and avatar both open the same panel. Text and screen observations share one DSH session and restore readable recent
-history on launch. Input transport is nonblocking; task execution continues in DSH
+item and avatar both open the same panel. Text and screen observations share one DSH session per launch. An outstanding receipt resumes independently. Input transport is nonblocking; task execution continues in DSH
 if the desktop window exits. Approvals stay in the DSH UI.
 
 ## Permissions, sampling and process lifecycle
@@ -108,15 +113,15 @@ screenshot fallback.
 
 macOS must grant Screen Recording to the program launching the overlay (for
 auto-start, check the program launching DSH). The sampler compares 64×36 gray
-fingerprints against the last accepted frame; it batches changes into one image.
+fingerprints against the last accepted frame; it collects substantial changes.
 The first frame only establishes a baseline. Both mean grayscale difference and
 the changed-area threshold must pass before a frame is kept; compare against the
-last accepted frame so small accumulated changes can eventually count. After a qualifying change, a subsequent stable sample can release a partial
-batch. A full batch can also be sent during continuous change. During cooldown
-the picker keeps the most recent qualifying frames up to the batch size.
-Four or nine frames form a full grid. Other batches send the actual images.
-An unchanged desktop with no pending change produces no requests.
-This is sampled screen understanding, not a video recording.
+last accepted frame so small accumulated changes can eventually count. A stable
+sample can release a partial batch, and sustained changes can release a full
+batch. For ordinary desktop changes, the sampler submits only the latest frame when the cooldown allows it.
+Manual look and eligible automatic game guidance submit screen images to DSH.
+The sending, completed and failed poses temporarily override the comment mood.
+A completed observation can show the received pose with an empty reply.
 
 Pause stops automatic capture and speech and discards stale replies. Text and image admissions are serialized into the same DSH session; pending work
 suspends further sampling. The native session owns shared history and automatic

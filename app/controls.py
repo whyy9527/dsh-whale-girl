@@ -146,7 +146,7 @@ class Controls(NSObject):
 
         self._section('陪伴', 0)
         self._card(self._settings_page, 24, 96)
-        self._watch = self._switch('陪看屏幕', '有新线索时轻声提醒', 24, b'watchChanged:')
+        self._watch = self._switch('陪看屏幕', '画面明显变化时看一眼，有话就说', 24, b'watchChanged:')
         self._separator(self._settings_page, 12, 72, CONTENT_WIDTH - 24)
         self._voice = self._switch('朗读回复', '使用当前音色', 72, b'voiceChanged:')
         self._section('外观与启动', 136)

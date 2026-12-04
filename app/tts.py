@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import queue
 import re
@@ -129,14 +130,14 @@ class LocalWorker:
         self._proc = proc
         return proc
 
-    def synthesize(self, text: str, out: Path) -> Path:
+    def synthesize(self, text: str, out: Path, on_audio=None, volume=1.0) -> Path:
         with self._lock:
             proc = self._ensure()
             if proc.stdin is None:
                 raise RuntimeError("本地 TTS 管道断了")
             self._counter += 1
             request_id = str(self._counter)
-            proc.stdin.write(json.dumps({"id": request_id, "text": text, "out": str(out)}, ensure_ascii=False) + "\n")
+            proc.stdin.write(json.dumps({"id": request_id, "text": text, "out": str(out), "stream": on_audio is not None, "volume": volume}, ensure_ascii=False) + "\n")
             proc.stdin.flush()
             deadline = time.time() + 240
             while True:
@@ -151,6 +152,9 @@ class LocalWorker:
                     self._proc = None
                     raise RuntimeError("本地 TTS 进程退出了")
                 if response.get("id") != request_id:
+                    continue
+                if "pcm" in response:
+                    on_audio(base64.b64decode(response["pcm"]), response["rate"])
                     continue
                 if not response.get("ok"):
                     raise RuntimeError(str(response.get("error", "合成失败")))
@@ -249,12 +253,52 @@ class Speaker:
                 text, on_done, generation = self._pending
                 self._pending = None
                 self._working = True
+            output = None
+            buffered = []
+            buffered_bytes = 0
+            sample_rate = 0
+            underflows = 0
+
+            def play_chunk(pcm, rate, *, finish=False):
+                nonlocal output, buffered_bytes, sample_rate, underflows
+                if generation != self._generation or self._closed:
+                    return
+                if pcm:
+                    buffered.append(pcm)
+                    buffered_bytes += len(pcm)
+                    sample_rate = rate
+                if not buffered:
+                    return
+                if output is None:
+                    # Keep about one second of mono int16 PCM ahead of playback.
+                    if not finish and buffered_bytes < sample_rate * 2:
+                        return
+                    import sounddevice
+                    output = sounddevice.RawOutputStream(samplerate=sample_rate, channels=1,
+                                                         dtype='int16', latency='high')
+                    output.start()
+                    self.log("[tts] 已缓冲，开始流式播放")
+                for block in buffered:
+                    if generation != self._generation or self._closed:
+                        break
+                    underflows += bool(output.write(block))
+                buffered.clear()
+                buffered_bytes = 0
+
             try:
                 phrase = clean_for_speech(text, int(self.tts.get("maxChars", 120)))
                 if phrase:
-                    path = self._synth(phrase)
+                    path = self._synth(phrase, play_chunk)
+                    if path and buffered:
+                        play_chunk(None, sample_rate, finish=True)
+                    if output is not None:
+                        if generation == self._generation and path and not self._closed:
+                            output.stop()
+                            self.log(f"[tts] 流式播放完成，设备欠载 {underflows} 次")
+                        else:
+                            output.abort()
                     with self._condition:
-                        if path is not None and generation == self._generation and not self._closed:
+                        if output is None and path is not None and generation == self._generation and not self._closed:
                             self._start_playback(path)
                             proc = self._proc
                         else:
@@ -275,6 +319,8 @@ class Speaker:
             except Exception as error:
                 self.log(f"[tts] 失败: {error}")
             finally:
+                if output is not None:
+                    output.close()
                 with self._condition:
                     self._working = False
                     self._condition.notify_all()
@@ -284,7 +330,7 @@ class Speaker:
                     except Exception as error:
                         self.log(f"[tts] 回调失败: {error}")
 
-    def _synth(self, phrase: str) -> Path | None:
+    def _synth(self, phrase: str, on_audio=None) -> Path | None:
         target = self.cache_dir / f"say-{int(__import__('time').time() * 1000)}.wav"
         if self.engine == "local":
             try:
@@ -293,7 +339,7 @@ class Speaker:
                         return None
                     if self._local is None:
                         self._local = LocalWorker(self.tts.get("local", {}), log=self.log)
-                return self._local.synthesize(phrase, target)
+                return self._local.synthesize(phrase, target, on_audio, float(self.tts.get("volume", 1)))
             except Exception as error:
                 self.log(f"[tts] 本地合成失败: {error}")
                 if self._closed or not self.tts.get("fallbackCloud", False):
